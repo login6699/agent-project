@@ -6,37 +6,37 @@ from langchain_core.runnables import RunnableConfig
 
 
 class Configuration(BaseModel):
-    """The configuration for the agent."""
+    """Agent 的运行配置。"""
 
     query_generator_model: str = Field(
-        default="gemini-2.0-flash",
+        default="deepseek-chat",
         metadata={
-            "description": "The name of the language model to use for the agent's query generation."
+            "description": "Agent 用于生成查询的语言模型名称。"
         },
     )
 
     reflection_model: str = Field(
-        default="gemini-2.5-flash",
+        default="deepseek-chat",
         metadata={
-            "description": "The name of the language model to use for the agent's reflection."
+            "description": "Agent 用于反思的语言模型名称。"
         },
     )
 
     answer_model: str = Field(
-        default="gemini-2.5-pro",
+        default="deepseek-chat",
         metadata={
-            "description": "The name of the language model to use for the agent's answer."
+            "description": "Agent 用于生成回答的语言模型名称。"
         },
     )
 
     number_of_initial_queries: int = Field(
         default=3,
-        metadata={"description": "The number of initial search queries to generate."},
+        metadata={"description": "需要生成的初始搜索查询数量。"},
     )
 
     max_research_loops: int = Field(
         default=2,
-        metadata={"description": "The maximum number of research loops to perform."},
+        metadata={"description": "研究循环的最大次数。"},
     )
 
     @classmethod
@@ -48,13 +48,13 @@ class Configuration(BaseModel):
             config["configurable"] if config and "configurable" in config else {}
         )
 
-        # Get raw values from environment or config
+        # 从环境变量或运行配置中读取原始值
         raw_values: dict[str, Any] = {
             name: os.environ.get(name.upper(), configurable.get(name))
             for name in cls.model_fields.keys()
         }
 
-        # Filter out None values
+        # 去掉值为 None 的项
         values = {k: v for k, v in raw_values.items() if v is not None}
 
         return cls(**values)

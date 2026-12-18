@@ -3,10 +3,8 @@ from langchain_core.messages import AnyMessage, AIMessage, HumanMessage
 
 
 def get_research_topic(messages: List[AnyMessage]) -> str:
-    """
-    Get the research topic from the messages.
-    """
-    # check if request has a history and combine the messages into a single string
+    """从消息中获取研究主题；有对话历史时将消息合并为字符串。"""
+    # 如果存在对话历史，将消息合并为一个字符串
     if len(messages) == 1:
         research_topic = messages[-1].content
     else:
@@ -20,14 +18,11 @@ def get_research_topic(messages: List[AnyMessage]) -> str:
 
 
 def resolve_urls(urls_to_resolve: List[Any], id: int) -> Dict[str, str]:
-    """
-    Create a map of the vertex ai search urls (very long) to a short url with a unique id for each url.
-    Ensures each original URL gets a consistent shortened form while maintaining uniqueness.
-    """
+    """将较长的 Vertex AI 搜索网址映射为短链接，相同网址使用相同短链接。"""
     prefix = f"https://vertexaisearch.cloud.google.com/id/"
     urls = [site.web.uri for site in urls_to_resolve]
 
-    # Create a dictionary that maps each unique URL to its first occurrence index
+    # 将每个不同网址映射到首次出现时生成的短链接
     resolved_map = {}
     for idx, url in enumerate(urls):
         if url not in resolved_map:
@@ -37,37 +32,27 @@ def resolve_urls(urls_to_resolve: List[Any], id: int) -> Dict[str, str]:
 
 
 def insert_citation_markers(text, citations_list):
-    """
-    Inserts citation markers into a text string based on start and end indices.
+    """根据引用的位置在原文中插入引用标记。
 
-    Args:
-        text (str): The original text string.
-        citations_list (list): A list of dictionaries, where each dictionary
-                               contains 'start_index', 'end_index', and
-                               'segment_string' (the marker to insert).
-                               Indices are assumed to be for the original text.
-
-    Returns:
-        str: The text with citation markers inserted.
-    """
-    # Sort citations by end_index in descending order.
-    # If end_index is the same, secondary sort by start_index descending.
-    # This ensures that insertions at the end of the string don't affect
-    # the indices of earlier parts of the string that still need to be processed.
+        text 为原文，citations_list 包含引用位置和来源片段。"""
+    # 按 end_index 降序排列引用。
+    # end_index 相同时，再按 start_index 降序排列。
+    # 先在靠后的位置插入，避免影响
+    # 尚未处理的前面部分的索引。
     sorted_citations = sorted(
         citations_list, key=lambda c: (c["end_index"], c["start_index"]), reverse=True
     )
 
     modified_text = text
     for citation_info in sorted_citations:
-        # These indices refer to positions in the *original* text,
-        # but since we iterate from the end, they remain valid for insertion
-        # relative to the parts of the string already processed.
+        # 这些索引对应原始文本中的位置；
+        # 由于从后向前处理，它们仍可用于插入，
+        # 不受已处理部分的影响。
         end_idx = citation_info["end_index"]
         marker_to_insert = ""
         for segment in citation_info["segments"]:
             marker_to_insert += f" [{segment['label']}]({segment['short_url']})"
-        # Insert the citation marker at the original end_idx position
+        # 在原始 end_idx 位置插入引用标记
         modified_text = (
             modified_text[:end_idx] + marker_to_insert + modified_text[end_idx:]
         )
@@ -76,38 +61,10 @@ def insert_citation_markers(text, citations_list):
 
 
 def get_citations(response, resolved_urls_map):
-    """
-    Extracts and formats citation information from a Gemini model's response.
-
-    This function processes the grounding metadata provided in the response to
-    construct a list of citation objects. Each citation object includes the
-    start and end indices of the text segment it refers to, and a string
-    containing formatted markdown links to the supporting web chunks.
-
-    Args:
-        response: The response object from the Gemini model, expected to have
-                  a structure including `candidates[0].grounding_metadata`.
-                  It also relies on a `resolved_map` being available in its
-                  scope to map chunk URIs to resolved URLs.
-
-    Returns:
-        list: A list of dictionaries, where each dictionary represents a citation
-              and has the following keys:
-              - "start_index" (int): The starting character index of the cited
-                                     segment in the original text. Defaults to 0
-                                     if not specified.
-              - "end_index" (int): The character index immediately after the
-                                   end of the cited segment (exclusive).
-              - "segments" (list[str]): A list of individual markdown-formatted
-                                        links for each grounding chunk.
-              - "segment_string" (str): A concatenated string of all markdown-
-                                        formatted links for the citation.
-              Returns an empty list if no valid candidates or grounding supports
-              are found, or if essential data is missing.
-    """
+    """从 Gemini 响应的来源元数据中提取引用位置和链接；缺少有效数据时返回空列表。"""
     citations = []
 
-    # Ensure response and necessary nested structures are present
+    # 确认响应和必要的嵌套结构存在
     if not response or not response.candidates:
         return citations
 
@@ -122,9 +79,9 @@ def get_citations(response, resolved_urls_map):
     for support in candidate.grounding_metadata.grounding_supports:
         citation = {}
 
-        # Ensure segment information is present
+        # 确认片段信息存在
         if not hasattr(support, "segment") or support.segment is None:
-            continue  # Skip this support if segment info is missing
+            continue  # 缺少片段信息时跳过
 
         start_index = (
             support.segment.start_index
@@ -132,12 +89,12 @@ def get_citations(response, resolved_urls_map):
             else 0
         )
 
-        # Ensure end_index is present to form a valid segment
+        # 确认存在 end_index，以构成有效片段
         if support.segment.end_index is None:
-            continue  # Skip if end_index is missing, as it's crucial
+            continue  # 缺少必要的 end_index 时跳过
 
-        # Add 1 to end_index to make it an exclusive end for slicing/range purposes
-        # (assuming the API provides an inclusive end_index)
+        # 记录引用片段的起止索引
+        # 此处直接使用 API 返回的 end_index
         citation["start_index"] = start_index
         citation["end_index"] = support.segment.end_index
 
@@ -158,9 +115,9 @@ def get_citations(response, resolved_urls_map):
                         }
                     )
                 except (IndexError, AttributeError, NameError):
-                    # Handle cases where chunk, web, uri, or resolved_map might be problematic
-                    # For simplicity, we'll just skip adding this particular segment link
-                    # In a production system, you might want to log this.
+                    # 处理来源数据或网址映射异常
+                    # 此处简单跳过该来源链接
+                    # 生产环境中可以考虑记录日志。
                     pass
         citations.append(citation)
     return citations

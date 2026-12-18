@@ -1,73 +1,45 @@
 import { useStream } from "@langchain/langgraph-sdk/react";
 import type { Message } from "@langchain/langgraph-sdk";
 import { useState, useEffect, useRef, useCallback } from "react";
-import { ProcessedEvent } from "@/components/ActivityTimeline";
+import { confirmResearchQueries, emptyResearchTrace, isFollowUpRequest, updateResearchTrace } from "@/lib/research-trace";
+import type { ResearchTrace, ResearchUpdate } from "@/lib/research-trace";
 import { WelcomeScreen } from "@/components/WelcomeScreen";
 import { ChatMessagesView } from "@/components/ChatMessagesView";
 import { Button } from "@/components/ui/button";
+import { apiUrl } from "@/lib/api";
+
+export interface UploadedDocument {
+  document_id: string;
+  name: string;
+  chunk_count: number;
+}
 
 export default function App() {
-  const [processedEventsTimeline, setProcessedEventsTimeline] = useState<
-    ProcessedEvent[]
-  >([]);
+  const [researchTrace, setResearchTrace] = useState(emptyResearchTrace);
   const [historicalActivities, setHistoricalActivities] = useState<
-    Record<string, ProcessedEvent[]>
+    Record<string, ResearchTrace>
   >({});
   const scrollAreaRef = useRef<HTMLDivElement>(null);
-  const hasFinalizeEventOccurredRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [document, setDocument] = useState<UploadedDocument | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const thread = useStream<{
     messages: Message[];
     initial_search_query_count: number;
     max_research_loops: number;
-    reasoning_model: string;
+    document_id: string | null;
   }>({
-    apiUrl: import.meta.env.DEV
-      ? "http://localhost:2024"
-      : "http://localhost:8123",
+    apiUrl,
     assistantId: "agent",
     messagesKey: "messages",
-    onUpdateEvent: (event: any) => {
-      let processedEvent: ProcessedEvent | null = null;
-      if (event.generate_query) {
-        processedEvent = {
-          title: "Generating Search Queries",
-          data: event.generate_query?.search_query?.join(", ") || "",
-        };
-      } else if (event.web_research) {
-        const sources = event.web_research.sources_gathered || [];
-        const numSources = sources.length;
-        const uniqueLabels = [
-          ...new Set(sources.map((s: any) => s.label).filter(Boolean)),
-        ];
-        const exampleLabels = uniqueLabels.slice(0, 3).join(", ");
-        processedEvent = {
-          title: "Web Research",
-          data: `Gathered ${numSources} sources. Related to: ${
-            exampleLabels || "N/A"
-          }.`,
-        };
-      } else if (event.reflection) {
-        processedEvent = {
-          title: "Reflection",
-          data: "Analysing Web Research Results",
-        };
-      } else if (event.finalize_answer) {
-        processedEvent = {
-          title: "Finalizing Answer",
-          data: "Composing and presenting the final answer.",
-        };
-        hasFinalizeEventOccurredRef.current = true;
-      }
-      if (processedEvent) {
-        setProcessedEventsTimeline((prevEvents) => [
-          ...prevEvents,
-          processedEvent!,
-        ]);
-      }
+    onUpdateEvent: (event) => {
+      setResearchTrace((trace) =>
+        updateResearchTrace(trace, event as ResearchUpdate),
+      );
     },
-    onError: (error: any) => {
-      setError(error.message);
+    onError: (error) => {
+      setError(error instanceof Error ? error.message : "研究失败，请重试。");
     },
   });
 
@@ -84,26 +56,27 @@ export default function App() {
 
   useEffect(() => {
     if (
-      hasFinalizeEventOccurredRef.current &&
+      researchTrace.finalized &&
       !thread.isLoading &&
       thread.messages.length > 0
     ) {
       const lastMessage = thread.messages[thread.messages.length - 1];
-      if (lastMessage && lastMessage.type === "ai" && lastMessage.id) {
-        setHistoricalActivities((prev) => ({
-          ...prev,
-          [lastMessage.id!]: [...processedEventsTimeline],
-        }));
+      const messageId = lastMessage?.type === "ai" ? lastMessage.id : undefined;
+      if (messageId) {
+        setHistoricalActivities((prev) =>
+          prev[messageId] === researchTrace
+            ? prev
+            : { ...prev, [messageId]: researchTrace },
+        );
       }
-      hasFinalizeEventOccurredRef.current = false;
     }
-  }, [thread.messages, thread.isLoading, processedEventsTimeline]);
+  }, [thread.messages, thread.isLoading, researchTrace]);
 
   const handleSubmit = useCallback(
-    (submittedInputValue: string, effort: string, model: string) => {
+    (submittedInputValue: string, effort: string) => {
       if (!submittedInputValue.trim()) return;
-      setProcessedEventsTimeline([]);
-      hasFinalizeEventOccurredRef.current = false;
+      setError(null);
+      setResearchTrace(emptyResearchTrace);
 
       // convert effort to, initial_search_query_count and max_research_loops
       // low means max 1 loop and 1 query
@@ -138,31 +111,71 @@ export default function App() {
         messages: newMessages,
         initial_search_query_count: initial_search_query_count,
         max_research_loops: max_research_loops,
-        reasoning_model: model,
+        document_id: document?.document_id ?? null,
       });
     },
-    [thread]
+    [thread, document]
   );
+
+  const handleUpload = async (file: File) => {
+    const isPdf = /\.pdf$/i.test(file.name);
+    if (!/\.(md|txt|pdf)$/i.test(file.name)) {
+      setUploadError("请选择 PDF、Markdown 或文本文件。");
+      return;
+    }
+    if (file.size > (isPdf ? 5 * 1024 * 1024 : 400_000)) {
+      setUploadError(isPdf ? "PDF 不能超过 5 MB。" : "文本文件不能超过 400 KB。");
+      return;
+    }
+    setUploading(true);
+    setUploadError(null);
+    try {
+      let response: Response;
+      if (isPdf) {
+        const form = new FormData();
+        form.append("file", file);
+        response = await fetch(`${apiUrl}/api/documents/pdf`, { method: "POST", body: form });
+      } else {
+        const content = await file.text();
+        response = await fetch(`${apiUrl}/api/documents`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: file.name, content }),
+        });
+      }
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(typeof data.detail === "string" ? data.detail : "文档上传失败，请检查文件内容。 ");
+      }
+      setDocument(data as UploadedDocument);
+    } catch (uploadFailure) {
+      setUploadError(uploadFailure instanceof Error ? uploadFailure.message : "文档上传失败，请重试。");
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const handleCancel = useCallback(() => {
     thread.stop();
     window.location.reload();
   }, [thread]);
 
+  const interruptValue = thread.interrupt?.value;
+  const pendingConfirmation = isFollowUpRequest(interruptValue) ? interruptValue : null;
+
+  const handleConfirmSearch = (queries: string[]) => {
+    setResearchTrace((trace) => confirmResearchQueries(trace, queries));
+    thread.submit(null, { command: { resume: { follow_up_queries: queries } } });
+  };
+
   return (
     <div className="flex h-screen bg-neutral-800 text-neutral-100 font-sans antialiased">
       <main className="h-full w-full max-w-4xl mx-auto">
-          {thread.messages.length === 0 ? (
-            <WelcomeScreen
-              handleSubmit={handleSubmit}
-              isLoading={thread.isLoading}
-              onCancel={handleCancel}
-            />
-          ) : error ? (
+          {error ? (
             <div className="flex flex-col items-center justify-center h-full">
               <div className="flex flex-col items-center justify-center gap-4">
                 <h1 className="text-2xl text-red-400 font-bold">Error</h1>
-                <p className="text-red-400">{JSON.stringify(error)}</p>
+                <p className="text-red-400">{error}</p>
 
                 <Button
                   variant="destructive"
@@ -172,6 +185,17 @@ export default function App() {
                 </Button>
               </div>
             </div>
+          ) : thread.messages.length === 0 ? (
+            <WelcomeScreen
+              handleSubmit={handleSubmit}
+              isLoading={thread.isLoading}
+              onCancel={handleCancel}
+              document={document}
+              uploading={uploading}
+              uploadError={uploadError}
+              onUpload={handleUpload}
+              onRemoveDocument={() => { setDocument(null); setUploadError(null); }}
+            />
           ) : (
             <ChatMessagesView
               messages={thread.messages}
@@ -179,8 +203,15 @@ export default function App() {
               scrollAreaRef={scrollAreaRef}
               onSubmit={handleSubmit}
               onCancel={handleCancel}
-              liveActivityEvents={processedEventsTimeline}
+              liveActivity={researchTrace}
               historicalActivities={historicalActivities}
+              pendingConfirmation={pendingConfirmation}
+              onConfirmSearch={handleConfirmSearch}
+              document={document}
+              uploading={uploading}
+              uploadError={uploadError}
+              onUpload={handleUpload}
+              onRemoveDocument={() => { setDocument(null); setUploadError(null); }}
             />
           )}
       </main>

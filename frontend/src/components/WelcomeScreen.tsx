@@ -1,19 +1,26 @@
 import { InputForm } from "./InputForm";
+import type { UploadedDocument } from "@/App";
 
 interface WelcomeScreenProps {
-  handleSubmit: (
-    submittedInputValue: string,
-    effort: string,
-    model: string
-  ) => void;
+  handleSubmit: (submittedInputValue: string, effort: string) => void;
   onCancel: () => void;
   isLoading: boolean;
+  document: UploadedDocument | null;
+  uploading: boolean;
+  uploadError: string | null;
+  onUpload: (file: File) => void;
+  onRemoveDocument: () => void;
 }
 
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   handleSubmit,
   onCancel,
   isLoading,
+  document,
+  uploading,
+  uploadError,
+  onUpload,
+  onRemoveDocument,
 }) => (
   <div className="h-full flex flex-col items-center justify-center text-center px-4 flex-1 w-full max-w-3xl mx-auto gap-4">
     <div>
@@ -30,10 +37,15 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         isLoading={isLoading}
         onCancel={onCancel}
         hasHistory={false}
+        document={document}
+        uploading={uploading}
+        uploadError={uploadError}
+        onUpload={onUpload}
+        onRemoveDocument={onRemoveDocument}
       />
     </div>
     <p className="text-xs text-neutral-500">
-      Powered by Google Gemini and LangChain LangGraph.
+      Powered by DeepSeek, Tavily, and LangGraph.
     </p>
   </div>
 );

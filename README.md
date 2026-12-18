@@ -29,10 +29,10 @@ Follow these steps to get the application running locally for development and te
 
 -   Node.js and npm (or yarn/pnpm)
 -   Python 3.11+
--   **`GEMINI_API_KEY`**: The backend agent requires a Google Gemini API key.
+-   The backend uses DeepSeek for model calls and Tavily for search.
     1.  Navigate to the `backend/` directory.
     2.  Create a file named `.env` by copying the `backend/.env.example` file.
-    3.  Open the `.env` file and add your Gemini API key: `GEMINI_API_KEY="YOUR_ACTUAL_API_KEY"`
+    3.  Set `DEEPSEEK_API_KEY` and `TAVILY_API_KEY`. The default `DEEPSEEK_API_BASE` is `https://api.deepseek.com/v1`.
 
 **2. Install Dependencies:**
 
@@ -40,7 +40,7 @@ Follow these steps to get the application running locally for development and te
 
 ```bash
 cd backend
-pip install .
+python -m pip install -e .
 ```
 
 **Frontend:**
@@ -49,6 +49,10 @@ pip install .
 cd frontend
 npm install
 ```
+
+**文档检索（本地开发）：**在 `backend/.env` 配置 `DASHSCOPE_API_KEY`，启动后端和前端后，在输入框下选择「上传文档」。支持 UTF-8 的 `.md`、`.txt` 和可提取文字的 PDF，最多 100,000 个字符；PDF 限制 5 MB、100 页，扫描件暂不支持 OCR。上传时文档文字发送至阿里云百炼的 `text-embedding-v4`，提问时相关片段也会发送给 DeepSeek。报告中的文档引用可打开对应的原文片段，PDF 来源显示页码。
+
+向量索引和原文片段仅存于后端进程的内存，最长保留 24 小时；重启后端后需重新上传，先前的文档片段链接也会失效。联网搜索仍由 Tavily 完成。
 
 **3. Run Development Servers:**
 

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { SquarePen, Brain, Send, StopCircle, Zap, Cpu } from "lucide-react";
+import { SquarePen, Brain, Send, StopCircle, Cpu } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
+import type { UploadedDocument } from "@/App";
 import {
   Select,
   SelectContent,
@@ -12,10 +13,15 @@ import {
 
 // Updated InputFormProps
 interface InputFormProps {
-  onSubmit: (inputValue: string, effort: string, model: string) => void;
+  onSubmit: (inputValue: string, effort: string) => void;
   onCancel: () => void;
   isLoading: boolean;
   hasHistory: boolean;
+  document: UploadedDocument | null;
+  uploading: boolean;
+  uploadError: string | null;
+  onUpload: (file: File) => void;
+  onRemoveDocument: () => void;
 }
 
 export const InputForm: React.FC<InputFormProps> = ({
@@ -23,15 +29,19 @@ export const InputForm: React.FC<InputFormProps> = ({
   onCancel,
   isLoading,
   hasHistory,
+  document,
+  uploading,
+  uploadError,
+  onUpload,
+  onRemoveDocument,
 }) => {
   const [internalInputValue, setInternalInputValue] = useState("");
   const [effort, setEffort] = useState("medium");
-  const [model, setModel] = useState("gemini-2.5-flash-preview-04-17");
 
   const handleInternalSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!internalInputValue.trim()) return;
-    onSubmit(internalInputValue, effort, model);
+    if (isLoading || uploading || !internalInputValue.trim()) return;
+    onSubmit(internalInputValue, effort);
     setInternalInputValue("");
   };
 
@@ -43,7 +53,7 @@ export const InputForm: React.FC<InputFormProps> = ({
     }
   };
 
-  const isSubmitDisabled = !internalInputValue.trim() || isLoading;
+  const isSubmitDisabled = !internalInputValue.trim() || isLoading || uploading;
 
   return (
     <form
@@ -125,42 +135,9 @@ export const InputForm: React.FC<InputFormProps> = ({
               </SelectContent>
             </Select>
           </div>
-          <div className="flex flex-row gap-2 bg-neutral-700 border-neutral-600 text-neutral-300 focus:ring-neutral-500 rounded-xl rounded-t-sm pl-2  max-w-[100%] sm:max-w-[90%]">
-            <div className="flex flex-row items-center text-sm ml-2">
-              <Cpu className="h-4 w-4 mr-2" />
-              Model
-            </div>
-            <Select value={model} onValueChange={setModel}>
-              <SelectTrigger className="w-[150px] bg-transparent border-none cursor-pointer">
-                <SelectValue placeholder="Model" />
-              </SelectTrigger>
-              <SelectContent className="bg-neutral-700 border-neutral-600 text-neutral-300 cursor-pointer">
-                <SelectItem
-                  value="gemini-2.0-flash"
-                  className="hover:bg-neutral-600 focus:bg-neutral-600 cursor-pointer"
-                >
-                  <div className="flex items-center">
-                    <Zap className="h-4 w-4 mr-2 text-yellow-400" /> 2.0 Flash
-                  </div>
-                </SelectItem>
-                <SelectItem
-                  value="gemini-2.5-flash-preview-04-17"
-                  className="hover:bg-neutral-600 focus:bg-neutral-600 cursor-pointer"
-                >
-                  <div className="flex items-center">
-                    <Zap className="h-4 w-4 mr-2 text-orange-400" /> 2.5 Flash
-                  </div>
-                </SelectItem>
-                <SelectItem
-                  value="gemini-2.5-pro-preview-05-06"
-                  className="hover:bg-neutral-600 focus:bg-neutral-600 cursor-pointer"
-                >
-                  <div className="flex items-center">
-                    <Cpu className="h-4 w-4 mr-2 text-purple-400" /> 2.5 Pro
-                  </div>
-                </SelectItem>
-              </SelectContent>
-            </Select>
+          <div className="flex items-center gap-2 rounded-xl rounded-t-sm bg-neutral-700 px-3 text-sm text-neutral-300">
+            <Cpu aria-hidden="true" className="size-4" />
+            DeepSeek
           </div>
         </div>
         {hasHistory && (
@@ -174,6 +151,26 @@ export const InputForm: React.FC<InputFormProps> = ({
           </Button>
         )}
       </div>
+      <div className="flex flex-wrap items-center gap-3 px-1 text-sm text-neutral-300">
+        <label className={`cursor-pointer rounded-md border border-neutral-600 px-3 py-1.5 ${isLoading || uploading ? "opacity-50" : "hover:bg-neutral-700"}`}>
+          {uploading ? "正在建立文档索引…" : "上传文档"}
+          <input
+            type="file"
+            accept=".pdf,.md,.txt,application/pdf,text/markdown,text/plain"
+            className="sr-only"
+            disabled={isLoading || uploading}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) onUpload(file);
+              event.currentTarget.value = "";
+            }}
+          />
+        </label>
+        {document && <span className="break-all">{document.name} · {document.chunk_count} 个片段</span>}
+        {document && <button type="button" disabled={isLoading || uploading} onClick={onRemoveDocument} className="text-blue-300 hover:text-blue-200 disabled:opacity-50">不再使用</button>}
+        {uploadError && <span role="alert" className="text-red-300">{uploadError}</span>}
+      </div>
+      <p className="px-1 text-xs text-neutral-400">支持 PDF（可复制文字）、.md、.txt；文档文字将发送至阿里云进行向量化，相关片段将发送给 DeepSeek 生成报告。</p>
     </form>
   );
 };

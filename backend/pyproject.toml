@@ -5,19 +5,22 @@ description = "Backend for the LangGraph agent"
 authors = [
     { name = "Philipp Schmid", email = "schmidphilipp1995@gmail.com" },
 ]
-readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11,<4.0"
 dependencies = [
-    "langgraph>=0.2.6",
+    "langgraph>=1.0,<2",
     "langchain>=0.3.19",
-    "langchain-google-genai",
     "python-dotenv>=1.0.1",
     "langgraph-sdk>=0.1.57",
     "langgraph-cli",
-    "langgraph-api",
+    "langgraph-api[inmem]",
     "fastapi",
-    "google-genai",
+    "langchain-openai",
+    "tavily-python",
+    "dashscope",
+    "faiss-cpu>=1.8,<2",
+    "pypdf>=5,<8",
+    "python-multipart>=0.0.9",
 ]
 
 

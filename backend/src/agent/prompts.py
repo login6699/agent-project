@@ -1,7 +1,7 @@
 from datetime import datetime
 
 
-# Get current date in a readable format
+# 获取易读格式的当前日期
 def get_current_date():
     return datetime.now().strftime("%B %d, %Y")
 
@@ -87,7 +87,9 @@ Instructions:
 - You have access to all the information gathered from the previous steps.
 - You have access to the user's question.
 - Generate a high-quality answer to the user's question based on the provided summaries and the user's question.
-- Include the sources you used from the Summaries in the answer correctly, use markdown format (e.g. [apnews](https://vertexaisearch.cloud.google.com/id/1-0)). THIS IS A MUST.
+- For every factual claim, cite a supporting source from the Summaries.
+- Copy the complete Markdown source link exactly as it appears in the Summaries. Do not shorten it to an identifier such as [0-1].
+- If the Summaries do not provide enough evidence for a claim, state that the evidence is insufficient instead of inventing details.
 
 User Context:
 - {research_topic}

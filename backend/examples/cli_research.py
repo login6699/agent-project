@@ -21,8 +21,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--reasoning-model",
-        default="gemini-2.5-pro-preview-05-06",
-        help="Model for the final answer",
+        help="Override the DeepSeek model for reflection and the final answer",
     )
     args = parser.parse_args()
 
@@ -30,8 +29,9 @@ def main() -> None:
         "messages": [HumanMessage(content=args.question)],
         "initial_search_query_count": args.initial_queries,
         "max_research_loops": args.max_loops,
-        "reasoning_model": args.reasoning_model,
     }
+    if args.reasoning_model:
+        state["reasoning_model"] = args.reasoning_model
 
     result = graph.invoke(state)
     messages = result.get("messages", [])

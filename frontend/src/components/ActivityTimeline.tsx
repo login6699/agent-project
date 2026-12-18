@@ -1,146 +1,96 @@
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-} from "@/components/ui/card";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import {
-  Loader2,
-  Activity,
-  Info,
-  Search,
-  TextSearch,
-  Brain,
-  Pen,
-  ChevronDown,
-  ChevronUp,
-} from "lucide-react";
-import { useEffect, useState } from "react";
+import { Brain, Check, ChevronDown, Loader2, Search } from "lucide-react";
+import type { ResearchTrace } from "@/lib/research-trace";
 
-export interface ProcessedEvent {
-  title: string;
-  data: any;
-}
+const decisionLabels = {
+  continue_search: "资料不足，继续搜索",
+  enough_evidence: "已有足够资料，生成报告",
+  round_limit: "达到研究轮数上限，使用已有资料生成报告",
+  no_follow_up: "没有可用的后续搜索词，使用已有资料生成报告",
+};
 
 interface ActivityTimelineProps {
-  processedEvents: ProcessedEvent[];
+  trace: ResearchTrace;
   isLoading: boolean;
+  isPaused?: boolean;
 }
 
-export function ActivityTimeline({
-  processedEvents,
-  isLoading,
-}: ActivityTimelineProps) {
-  const [isTimelineCollapsed, setIsTimelineCollapsed] =
-    useState<boolean>(false);
-  const getEventIcon = (title: string, index: number) => {
-    if (index === 0 && isLoading && processedEvents.length === 0) {
-      return <Loader2 className="h-4 w-4 text-neutral-400 animate-spin" />;
-    }
-    if (title.toLowerCase().includes("generating")) {
-      return <TextSearch className="h-4 w-4 text-neutral-400" />;
-    } else if (title.toLowerCase().includes("thinking")) {
-      return <Loader2 className="h-4 w-4 text-neutral-400 animate-spin" />;
-    } else if (title.toLowerCase().includes("reflection")) {
-      return <Brain className="h-4 w-4 text-neutral-400" />;
-    } else if (title.toLowerCase().includes("research")) {
-      return <Search className="h-4 w-4 text-neutral-400" />;
-    } else if (title.toLowerCase().includes("finalizing")) {
-      return <Pen className="h-4 w-4 text-neutral-400" />;
-    }
-    return <Activity className="h-4 w-4 text-neutral-400" />;
-  };
-
-  useEffect(() => {
-    if (!isLoading && processedEvents.length !== 0) {
-      setIsTimelineCollapsed(true);
-    }
-  }, [isLoading, processedEvents]);
+export function ActivityTimeline({ trace, isLoading, isPaused = false }: ActivityTimelineProps) {
+  const { rounds, finalized } = trace;
 
   return (
-    <Card className="border-none rounded-lg bg-neutral-700 max-h-96">
-      <CardHeader>
-        <CardDescription className="flex items-center justify-between">
-          <div
-            className="flex items-center justify-start text-sm w-full cursor-pointer gap-2 text-neutral-100"
-            onClick={() => setIsTimelineCollapsed(!isTimelineCollapsed)}
-          >
-            Research
-            {isTimelineCollapsed ? (
-              <ChevronDown className="h-4 w-4 mr-2" />
-            ) : (
-              <ChevronUp className="h-4 w-4 mr-2" />
-            )}
-          </div>
-        </CardDescription>
-      </CardHeader>
-      {!isTimelineCollapsed && (
-        <ScrollArea className="max-h-96 overflow-y-auto">
-          <CardContent>
-            {isLoading && processedEvents.length === 0 && (
-              <div className="relative pl-8 pb-4">
-                <div className="absolute left-3 top-3.5 h-full w-0.5 bg-neutral-800" />
-                <div className="absolute left-0.5 top-2 h-5 w-5 rounded-full bg-neutral-800 flex items-center justify-center ring-4 ring-neutral-900">
-                  <Loader2 className="h-3 w-3 text-neutral-400 animate-spin" />
-                </div>
-                <div>
-                  <p className="text-sm text-neutral-300 font-medium">
-                    Searching...
-                  </p>
-                </div>
-              </div>
-            )}
-            {processedEvents.length > 0 ? (
-              <div className="space-y-0">
-                {processedEvents.map((eventItem, index) => (
-                  <div key={index} className="relative pl-8 pb-4">
-                    {index < processedEvents.length - 1 ||
-                    (isLoading && index === processedEvents.length - 1) ? (
-                      <div className="absolute left-3 top-3.5 h-full w-0.5 bg-neutral-600" />
-                    ) : null}
-                    <div className="absolute left-0.5 top-2 h-6 w-6 rounded-full bg-neutral-600 flex items-center justify-center ring-4 ring-neutral-700">
-                      {getEventIcon(eventItem.title, index)}
-                    </div>
-                    <div>
-                      <p className="text-sm text-neutral-200 font-medium mb-0.5">
-                        {eventItem.title}
-                      </p>
-                      <p className="text-xs text-neutral-300 leading-relaxed">
-                        {typeof eventItem.data === "string"
-                          ? eventItem.data
-                          : Array.isArray(eventItem.data)
-                          ? (eventItem.data as string[]).join(", ")
-                          : JSON.stringify(eventItem.data)}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-                {isLoading && processedEvents.length > 0 && (
-                  <div className="relative pl-8 pb-4">
-                    <div className="absolute left-0.5 top-2 h-5 w-5 rounded-full bg-neutral-600 flex items-center justify-center ring-4 ring-neutral-700">
-                      <Loader2 className="h-3 w-3 text-neutral-400 animate-spin" />
-                    </div>
-                    <div>
-                      <p className="text-sm text-neutral-300 font-medium">
-                        Searching...
-                      </p>
+    <details
+      open={isLoading || isPaused || undefined}
+      className="group/trace w-full rounded-xl border border-neutral-600 bg-neutral-800 text-sm"
+    >
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-2.5 text-neutral-100 focus-visible:outline-2 focus-visible:outline-sky-400 [&::-webkit-details-marker]:hidden">
+        {isLoading && !finalized ? (
+          <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-sky-300" />
+        ) : (
+          <Search aria-hidden="true" className="size-4 shrink-0 text-sky-300" />
+        )}
+        <span className="font-medium">研究轨迹</span>
+        {rounds.length > 0 && (
+          <span className="text-xs tabular-nums text-neutral-400">{rounds.length} 轮</span>
+        )}
+        <ChevronDown aria-hidden="true" className="ml-auto size-4 shrink-0 text-neutral-400 group-open/trace:rotate-180" />
+      </summary>
+      <div className="max-h-[28rem] overflow-y-auto border-t border-neutral-700 px-4 py-3">
+        {trace.documentSources !== undefined && (
+          <p className="mb-3 text-neutral-300">文档检索：找到 {trace.documentSources} 个相关片段</p>
+        )}
+        {rounds.length === 0 && <p className="text-neutral-400">正在生成搜索词…</p>}
+        <ol className="space-y-4">
+          {rounds.map((round, roundIndex) => {
+            const pendingQueries = round.reflection ? [] : round.plannedQueries.filter(
+              (query) => !round.searches.some((search) => search.query === query),
+            );
+            const decision = round.reflection?.decision;
+            const knowledgeGap = round.reflection?.knowledgeGap;
+            const decisionLabel = decision && Object.prototype.hasOwnProperty.call(decisionLabels, decision)
+              ? decisionLabels[decision]
+              : "已评估搜索结果";
+            return (
+              <li key={roundIndex} className="border-l border-neutral-600 pl-3">
+                <p className="mb-2 font-medium text-neutral-100">第 {roundIndex + 1} 轮</p>
+                <ul className="space-y-2">
+                  {round.searches.map((search, searchIndex) => (
+                    <li key={searchIndex} className="flex items-start gap-2 text-neutral-200">
+                      <Search aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-neutral-400" />
+                      <span className="min-w-0 flex-1 break-words">{search.query ?? "搜索结果"}</span>
+                      {search.sourceCount !== undefined && (
+                        <span className="shrink-0 text-xs tabular-nums text-neutral-400">{search.sourceCount} 条来源</span>
+                      )}
+                    </li>
+                  ))}
+                  {pendingQueries.map((query, queryIndex) => (
+                    <li key={queryIndex} className="flex items-start gap-2 text-neutral-300">
+                      <Search aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-neutral-400" />
+                      <span className="min-w-0 flex-1 break-words">{query}</span>
+                      <span className="shrink-0 text-xs text-neutral-400">{isPaused ? "等待确认" : "搜索中"}</span>
+                    </li>
+                  ))}
+                </ul>
+                {round.reflection && (
+                  <div className="mt-2.5 flex items-start gap-2 rounded-md bg-neutral-900/60 px-2.5 py-2">
+                    <Brain aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-sky-300" />
+                    <div className="min-w-0 break-words">
+                      <p className="font-medium text-neutral-100">{decisionLabel}</p>
+                      {knowledgeGap && (
+                        <p className="mt-1 text-xs leading-relaxed text-neutral-300">{knowledgeGap}</p>
+                      )}
                     </div>
                   </div>
                 )}
-              </div>
-            ) : !isLoading ? ( // Only show "No activity" if not loading and no events
-              <div className="flex flex-col items-center justify-center h-full text-neutral-500 pt-10">
-                <Info className="h-6 w-6 mb-3" />
-                <p className="text-sm">No activity to display.</p>
-                <p className="text-xs text-neutral-600 mt-1">
-                  Timeline will update during processing.
-                </p>
-              </div>
-            ) : null}
-          </CardContent>
-        </ScrollArea>
-      )}
-    </Card>
+              </li>
+            );
+          })}
+        </ol>
+        {finalized && (
+          <p className="mt-3 flex items-center gap-2 text-xs text-emerald-300">
+            <Check aria-hidden="true" className="size-4 shrink-0" /> 报告已生成
+          </p>
+        )}
+      </div>
+    </details>
   );
 }
