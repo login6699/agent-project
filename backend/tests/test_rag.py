@@ -1,6 +1,9 @@
 import importlib
 import io
 import os
+import subprocess
+import sys
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -19,7 +22,8 @@ app_module = importlib.import_module("agent.app")
 
 class DocumentTests(unittest.TestCase):
     def setUp(self):
-        rag._documents.clear()
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {"WORKBENCH_DATA_DIR": folder}))
 
     def test_split_overlaps_and_rejects_invalid_input(self):
         chunks = rag.split_markdown("a" * 1000)
@@ -47,6 +51,30 @@ class DocumentTests(unittest.TestCase):
         with patch.dict(os.environ, {"DASHSCOPE_API_KEY": "test"}), patch.object(rag.TextEmbedding, "call", return_value=response):
             result = rag.embed_texts(["first", "second"], "document")
         np.testing.assert_array_equal(result, [[1, 0], [0, 1]])
+
+    def test_document_survives_new_process(self):
+        with patch.object(rag, "embed_texts", return_value=np.array([[1, 0]], dtype="float32")):
+            document_id, _ = rag.index_document("example.md", "persistent evidence")
+        script = (
+            "import sys; from agent.rag import get_document; "
+            "d=get_document(sys.argv[1]); print(d.name, d.chunks[0], d.index.ntotal)"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script, document_id], check=True,
+            capture_output=True, text=True, env=os.environ.copy(),
+        )
+        self.assertIn("example.md persistent evidence 1", result.stdout)
+
+    def test_session_round_trip_and_missing(self):
+        client = TestClient(app_module.app)
+        session_id = "04fe7b5a-f4bc-4673-bf53-6f611ee2699a"
+        snapshot = {"title": "research", "messages": [{"type": "human", "content": "question"}], "activities": {"m": {"rounds": []}}, "document": None}
+        self.assertEqual(client.put(f"/api/sessions/{session_id}", json=snapshot).status_code, 200)
+        self.assertEqual(client.get("/api/sessions").json()[0]["id"], session_id)
+        self.assertEqual(client.get(f"/api/sessions/{session_id}").json()["messages"], snapshot["messages"])
+        self.assertEqual(client.delete(f"/api/sessions/{session_id}").status_code, 204)
+        self.assertEqual(client.get(f"/api/sessions/{session_id}").status_code, 404)
+        self.assertEqual(client.get("/api/sessions/00000000-0000-4000-8000-000000000000").status_code, 404)
 
     def test_document_routes_and_retrieve_citations(self):
         client = TestClient(app_module.app)

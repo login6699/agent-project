@@ -41,7 +41,7 @@ class ResearchRunTests(unittest.TestCase):
         return {SearchQueryList: self.planner, Reflection: self.reflector}[schema]
 
     @staticmethod
-    def search(*, query, max_results):
+    def search(*, query, max_results, timeout):
         return {
             "results": [
                 {"title": query, "url": f"https://example.test/{query}", "content": query}
@@ -74,6 +74,8 @@ class ResearchRunTests(unittest.TestCase):
             first["__interrupt__"][0].value["follow_up_queries"],
             ["follow-up"],
         )
+        self.assertEqual(first["research_decision"], "continue_search")
+        self.assertEqual(first["knowledge_gap"], "gap")
 
         # 模拟用户确认后恢复
         first = self.graph.invoke(
@@ -89,6 +91,7 @@ class ResearchRunTests(unittest.TestCase):
         self.assertEqual(first["research_loop_count"], 2)
         self.assertEqual(second["search_query"], ["beta"])
         self.assertEqual(second["research_loop_count"], 1)
+        self.assertEqual(second["research_decision"], "round_limit")
         self.assertEqual(second["web_research_result"][0].split()[0], "beta")
         self.assertEqual(len(second["web_research_result"]), 1)
         self.assertEqual(
@@ -96,7 +99,8 @@ class ResearchRunTests(unittest.TestCase):
             ["https://example.test/beta"],
         )
         self.assertEqual(second["sources_used"], second["sources_gathered"])
-        self.assertEqual(second["messages"][-1].content, "[beta](https://example.test/beta)")
+        self.assertTrue(second["messages"][-1].content.startswith("[beta](https://example.test/beta)"))
+        self.assertIn("核对提示", second["messages"][-1].content)
         self.assertEqual(
             [message.content for message in second["messages"] if isinstance(message, HumanMessage)],
             ["alpha", "beta"],
@@ -113,5 +117,48 @@ class ResearchRunTests(unittest.TestCase):
 
         self.assertEqual(result["search_query"], ["question"])
         self.assertEqual(result["research_loop_count"], 1)
-        self.assertEqual(result["messages"][-1].content, "[question](https://example.test/question)")
+        self.assertTrue(result["messages"][-1].content.startswith("[question](https://example.test/question)"))
         self.assertEqual([call.args[0] for call in self.create_model.call_args_list], ["deepseek-chat"] * 3)
+
+    def test_stream_exposes_trace_fields(self):
+        self.planner.invoke.return_value = SearchQueryList(query=["solar"], rationale="plan")
+        self.reflector.invoke.return_value = Reflection(
+            is_sufficient=False, knowledge_gap="missing data", follow_up_queries=["more"],
+        )
+        events = list(self.graph.stream(
+            {"messages": [HumanMessage(content="solar")], "max_research_loops": 1},
+            self.config,
+            stream_mode="updates",
+        ))
+        updates = {key: value for event in events for key, value in event.items()}
+        self.assertEqual(updates["generate_query"]["planned_queries"], ["solar"])
+        self.assertEqual(updates["web_research"]["search_query"], ["solar"])
+        self.assertEqual(updates["reflection"]["research_decision"], "round_limit")
+        self.assertEqual(updates["reflection"]["knowledge_gap"], "missing data")
+        self.assertIn("messages", updates["finalize_answer"])
+
+    def test_search_skips_unsafe_empty_and_duplicate_results(self):
+        self.tavily.return_value.search.side_effect = None
+        self.tavily.return_value.search.return_value = {"results": [
+            {"title": "valid [source]", "url": "https://example.test/a", "content": "Evidence"},
+            {"title": "duplicate", "url": "https://example.test/a", "content": "Evidence"},
+            {"title": "local", "url": "http://127.0.0.1/private", "content": "Private"},
+            {"title": "script", "url": "javascript:alert(1)", "content": "Bad"},
+            {"title": "empty", "url": "https://example.test/b", "content": ""},
+            {"title": "bb电子官网优惠活动", "url": "https://example.test/spam", "content": "推广"},
+        ]}
+        result = agent_graph.web_research({"search_query": "solar", "id": 0}, {})
+        self.assertEqual(len(result["sources_gathered"]), 1)
+        self.assertEqual(result["sources_gathered"][0]["value"], "https://example.test/a")
+        self.assertNotIn("[", result["sources_gathered"][0]["label"])
+
+    def test_unavailable_search_does_not_generate_unsupported_report(self):
+        self.planner.invoke.return_value = SearchQueryList(query=["solar"], rationale="plan")
+        self.tavily.return_value.search.side_effect = ConnectionError("network")
+        result = self.graph.invoke(
+            {"messages": [HumanMessage(content="solar")], "max_research_loops": 1},
+            self.config,
+        )
+        self.assertIn("没有获取到可用来源", result["messages"][-1].content)
+        self.assertEqual(result["sources_used"], [])
+        self.model.invoke.assert_not_called()

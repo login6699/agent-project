@@ -56,7 +56,10 @@ export function ActivityTimeline({ trace, isLoading, isPaused = false }: Activit
                   {round.searches.map((search, searchIndex) => (
                     <li key={searchIndex} className="flex items-start gap-2 text-neutral-200">
                       <Search aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-neutral-400" />
-                      <span className="min-w-0 flex-1 break-words">{search.query ?? "搜索结果"}</span>
+                      <span className="min-w-0 flex-1 break-words">
+                        {search.query ?? "搜索结果"}
+                        {search.error && <span className="mt-1 block text-xs text-amber-300">{search.error}</span>}
+                      </span>
                       {search.sourceCount !== undefined && (
                         <span className="shrink-0 text-xs tabular-nums text-neutral-400">{search.sourceCount} 条来源</span>
                       )}

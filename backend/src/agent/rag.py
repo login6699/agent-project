@@ -1,9 +1,7 @@
-"""文档分段、百炼向量化与内存 FAISS 索引。"""
+"""文档分段、百炼向量化与 FAISS 检索。"""
 
 import io
 import os
-import threading
-import time
 from dataclasses import dataclass
 from http import HTTPStatus
 from uuid import uuid4
@@ -13,9 +11,9 @@ import numpy as np
 from dashscope import TextEmbedding
 from pypdf import PdfReader
 
+from agent.storage import load_document, save_document
+
 MAX_DOCUMENT_CHARS = 100_000
-MAX_DOCUMENTS = 20
-DOCUMENT_TTL_SECONDS = 24 * 60 * 60
 EMBEDDING_BATCH_SIZE = 10
 MAX_PDF_BYTES = 5 * 1024 * 1024
 MAX_PDF_PAGES = 100
@@ -32,10 +30,6 @@ class DocumentIndex:
     pages: list[int | None]
     index: object
     created_at: float
-
-
-_documents: dict[str, DocumentIndex] = {}
-_lock = threading.Lock()
 
 
 def split_markdown(text: str, size: int = 800, overlap: int = 100) -> list[str]:
@@ -71,7 +65,8 @@ def embed_texts(texts: list[str], text_type: str) -> np.ndarray:
         batch = texts[start:start + EMBEDDING_BATCH_SIZE]
         try:
             response = TextEmbedding.call(
-                model="text-embedding-v4", input=batch, text_type=text_type, api_key=api_key
+                model="text-embedding-v4", input=batch, text_type=text_type,
+                api_key=api_key, request_timeout=30,
             )
         except Exception as exc:
             raise DocumentError("无法连接百炼向量服务，请检查网络后重试。") from exc
@@ -95,7 +90,7 @@ def embed_texts(texts: list[str], text_type: str) -> np.ndarray:
 
 
 def index_document(name: str, text: str) -> tuple[str, int]:
-    """将文档放入内存索引，失败时不保留半成品。"""
+    """向量化文档并持久化片段和索引数据。"""
     chunks = split_markdown(text)
     return _index_chunks(name, chunks, [None] * len(chunks))
 
@@ -135,26 +130,25 @@ def index_pdf_document(name: str, data: bytes) -> tuple[str, int]:
 def _index_chunks(name: str, chunks: list[str], pages: list[int | None]) -> tuple[str, int]:
     """对片段建索引，并让每个向量对应原文及页码。"""
     vectors = embed_texts(chunks, "document")
-    index = faiss.IndexFlatIP(vectors.shape[1])
-    index.add(vectors)
     document_id = uuid4().hex
-    with _lock:
-        now = time.time()
-        expired = [key for key, value in _documents.items() if now - value.created_at > DOCUMENT_TTL_SECONDS]
-        for key in expired:
-            del _documents[key]
-        if len(_documents) >= MAX_DOCUMENTS:
-            raise DocumentError("本地文档索引已满，请稍后再试或重启后端。")
-        _documents[document_id] = DocumentIndex(name, chunks, pages, index, now)
+    save_document(document_id, name, chunks, pages, vectors.shape[1], vectors.tobytes())
     return document_id, len(chunks)
 
 
 def get_document(document_id: str) -> DocumentIndex:
-    with _lock:
-        document = _documents.get(document_id)
-        if document and time.time() - document.created_at <= DOCUMENT_TTL_SECONDS:
-            return document
-    raise DocumentError("文档不存在或已过期，请重新上传。")
+    row = load_document(document_id)
+    if row is None:
+        raise DocumentError("文档不存在，请重新上传。")
+    import json
+    name, chunks_json, pages_json, dimension, vector_bytes, created_at = row
+    chunks = json.loads(chunks_json)
+    pages = json.loads(pages_json)
+    if dimension < 1 or len(pages) != len(chunks) or len(vector_bytes) != len(chunks) * dimension * 4:
+        raise DocumentError("文档索引数据损坏，请重新上传。")
+    vectors = np.frombuffer(vector_bytes, dtype=np.float32).reshape(len(chunks), dimension).copy()
+    index = faiss.IndexFlatIP(dimension)
+    index.add(vectors)
+    return DocumentIndex(name, chunks, pages, index, created_at)
 
 
 def search_document(document_id: str, query: str, limit: int = 4) -> list[tuple[int, str]]:

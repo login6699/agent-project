@@ -27,9 +27,11 @@ type ReflectionUpdate = {
 export type ResearchUpdate = {
   retrieve_document?: { sources_gathered?: { value: string }[] | null };
   generate_query?: { planned_queries?: string[] | null; search_query?: string[] | null };
+  confirm_follow_up_queries?: { follow_up_queries?: string[] | null };
   web_research?: {
     search_query?: string[] | null;
     sources_gathered?: { value: string }[] | null;
+    search_errors?: string[] | null;
   };
   reflection?: ReflectionUpdate;
   finalize_answer?: object;
@@ -37,7 +39,7 @@ export type ResearchUpdate = {
 
 type ResearchRound = {
   plannedQueries: string[];
-  searches: { query?: string; sourceCount?: number }[];
+  searches: { query?: string; sourceCount?: number; error?: string }[];
   reflection?: { decision?: ResearchDecision; knowledgeGap?: string };
 };
 
@@ -84,13 +86,18 @@ export function updateResearchTrace(
     };
   }
 
+  if (event.confirm_follow_up_queries) {
+    return confirmResearchQueries(trace, readQueries(event.confirm_follow_up_queries.follow_up_queries));
+  }
+
   const round = trace.rounds.at(-1) ?? { plannedQueries: [], searches: [] };
   const previousRounds = trace.rounds.slice(0, -1);
   if (event.web_research) {
-    const { search_query, sources_gathered } = event.web_research;
+    const { search_query, sources_gathered, search_errors } = event.web_research;
     const search = {
       query: readQueries(search_query)[0],
       sourceCount: Array.isArray(sources_gathered) ? sources_gathered.length : undefined,
+      error: Array.isArray(search_errors) ? search_errors[0] : undefined,
     };
     if (round.reflection) {
       return {

@@ -1,6 +1,9 @@
 import os
+import ipaddress
+import re
 from pathlib import Path
 from typing import TypeVar
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 from langchain_core.exceptions import OutputParserException
@@ -37,6 +40,7 @@ load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 StructuredResult = TypeVar("StructuredResult", bound=BaseModel)
 
+_SPAM_TITLE = re.compile(r"(?:\bbb\s*电子|博彩|真人视讯|线上赌场|casino|sportsbook|betting\s+site)", re.IGNORECASE)
 
 def create_research_model(model: str, *, temperature: float) -> ChatOpenAI:
     """根据后端环境配置创建 DeepSeek 客户端。"""
@@ -47,6 +51,7 @@ def create_research_model(model: str, *, temperature: float) -> ChatOpenAI:
         model=model,
         temperature=temperature,
         max_retries=2,
+        timeout=60,
         api_key=api_key,
         base_url=os.getenv("DEEPSEEK_API_BASE") or "https://api.deepseek.com/v1",
     )
@@ -80,7 +85,13 @@ def reset_research(state: OverallState) -> dict[str, object]:
         "web_research_result": Overwrite(value=[]),
         "sources_gathered": Overwrite(value=[]),
         "sources_used": [],
+        "search_errors": Overwrite(value=[]),
         "research_loop_count": 0,
+        "is_sufficient": False,
+        "knowledge_gap": "",
+        "follow_up_queries": [],
+        "number_of_ran_queries": 0,
+        "research_decision": "continue_search",
     }
 
 
@@ -162,27 +173,62 @@ def continue_to_web_research(state: QueryGenerationState) -> list[Send]:
 
 def web_research(state: WebSearchState, config: RunnableConfig) -> WebResearchUpdate:
     """使用 Tavily 搜索，整理研究结果与引用来源。"""
-    client = TavilyClient(api_key=os.getenv("TAVILY_API_KEY"))
-
-    search_result = client.search(
-        query=state["search_query"],
-        max_results=3,
-    )
+    try:
+        client = TavilyClient(api_key=os.getenv("TAVILY_API_KEY"))
+        search_result = client.search(query=state["search_query"], max_results=3, timeout=30)
+        results = search_result.get("results", [])
+        if not isinstance(results, list):
+            raise ValueError("搜索结果格式不正确")
+    except Exception:
+        return {
+            "sources_gathered": [], "search_query": [state["search_query"]],
+            "web_research_result": [], "search_errors": ["部分网络搜索失败，请检查 Tavily 配置或网络。"],
+        }
     # 整理搜索结果和来源
     sources: list[Source] = []
     research_parts = []
 
-    for index, item in enumerate(search_result["results"]):
+    seen = set()
+    for index, item in enumerate(results):
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        content = item.get("content")
+        if not isinstance(url, str) or not isinstance(content, str) or not content.strip():
+            continue
+        url = url.strip()
+        try:
+            parsed = urlsplit(url)
+            if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+                continue
+            host = parsed.hostname.lower()
+            if host == "localhost" or host.endswith(".localhost"):
+                continue
+            try:
+                if not ipaddress.ip_address(host).is_global:
+                    continue
+            except ValueError:
+                pass
+            if re.search(r"[\x00-\x20\x7f]", url) or url in seen:
+                continue
+        except ValueError:
+            continue
+        # 转义可能破坏 Markdown 链接的标题字符。
+        title = str(item.get("title") or parsed.hostname)
+        title = re.sub(r"[\r\n\[\]]", " ", title).strip()[:300] or parsed.hostname
+        if _SPAM_TITLE.search(title):
+            continue
+        seen.add(url)
         source: Source = {
-            "label": item["title"],
+            "label": title,
             "short_url": (
                 f"https://vertexaisearch.cloud.google.com/id/"
                 f"{state['id']}-{index}"
             ),
-            "value": item["url"],
+            "value": url.replace("(", "%28").replace(")", "%29"),
         }
 
-        text = f'{item["content"]} [{source["label"]}]({source["short_url"]})'
+        text = f'{content.strip()} [{source["label"]}]({source["short_url"]})'
 
         sources.append(source)
         research_parts.append(text)
@@ -193,6 +239,7 @@ def web_research(state: WebSearchState, config: RunnableConfig) -> WebResearchUp
         "sources_gathered": sources,
         "search_query": [state["search_query"]],
         "web_research_result": [research_text],
+        "search_errors": [] if sources else ["一次搜索没有返回可用来源。"],
     }
 
 
@@ -212,7 +259,7 @@ def reflection(state: OverallState, config: RunnableConfig) -> ReflectionState:
     )
     # 初始化推理模型
     llm = create_research_model(reasoning_model, temperature=1.0)
-    result = invoke_structured(llm, Reflection, formatted_prompt)
+    result = invoke_structured(llm, Reflection, formatted_prompt) if state.get("sources_gathered") else None
 
     update: ReflectionState = {
         "is_sufficient": result.is_sufficient if result is not None else False,
@@ -296,6 +343,11 @@ def dispatch_confirmed_queries(state: ReflectionState) -> list[Send]:
 
 def finalize_answer(state: OverallState, config: RunnableConfig):
     """根据研究摘要生成最终回答，并将引用中的短链接替换为原始链接。"""
+    if not state.get("sources_gathered"):
+        return {
+            "messages": [AIMessage(content="本次没有获取到可用来源，暂时无法生成有依据的报告。请检查搜索服务和网络，或上传文档后重试。")],
+            "sources_used": [],
+        }
     configurable = Configuration.from_runnable_config(config)
     reasoning_model = select_model(state.get("reasoning_model"), configurable.answer_model)
 
@@ -328,6 +380,12 @@ def finalize_answer(state: OverallState, config: RunnableConfig):
             f'- [{source["label"]}]({source["value"]})'
             for source in document_references
         )
+
+    if state.get("search_errors"):
+        answer += "\n\n**搜索提示：**部分查询失败或没有可用来源，报告可能不完整。"
+    if not sources_by_url:
+        answer += "\n\n**引用提示：**报告中没有检测到可对应的来源链接，请谨慎使用。"
+    answer += "\n\n**核对提示：**请打开原始来源，核实其是否支持相关结论；网页可能已变更或无法访问。"
 
     return {
         "messages": [AIMessage(content=answer)],

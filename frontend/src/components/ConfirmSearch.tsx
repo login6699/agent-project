@@ -7,16 +7,18 @@ import type { FollowUpRequest } from "@/lib/research-trace";
 interface ConfirmSearchProps {
   request: FollowUpRequest;
   onConfirm: (queries: string[]) => void;
+  disabled?: boolean;
+  onStop: () => void;
 }
 
-export function ConfirmSearch({ request, onConfirm }: ConfirmSearchProps) {
+export function ConfirmSearch({ request, onConfirm, onStop, disabled = false }: ConfirmSearchProps) {
   const [queries, setQueries] = useState(request.follow_up_queries);
   const [submitted, setSubmitted] = useState(false);
   const valid = queries.length > 0 && queries.every((query) => query.trim().length > 0);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!valid || submitted) return;
+    if (!valid || submitted || disabled) return;
     setSubmitted(true);
     onConfirm(queries.map((query) => query.trim()));
   }
@@ -58,8 +60,11 @@ export function ConfirmSearch({ request, onConfirm }: ConfirmSearchProps) {
         ))}
       </div>
       {!valid && <p role="alert" className="mt-2 text-sm text-amber-300">请至少保留一条非空搜索词。</p>}
-      <Button type="submit" disabled={!valid || submitted} className="mt-4 bg-blue-600 text-white hover:bg-blue-500">
-        {submitted ? "正在继续…" : "继续搜索"}
+      <Button type="submit" disabled={!valid || submitted || disabled} className="mt-4 bg-blue-600 text-white hover:bg-blue-500">
+        {submitted ? "正在继续…" : disabled ? "正在保存…" : "继续搜索"}
+      </Button>
+      <Button type="button" variant="outline" disabled={submitted || disabled} onClick={onStop} className="ml-3 mt-4">
+        停止研究
       </Button>
     </form>
   );

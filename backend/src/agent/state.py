@@ -23,9 +23,15 @@ class OverallState(TypedDict):
     web_research_result: Annotated[list[str], operator.add]
     sources_gathered: Annotated[list[Source], operator.add]
     sources_used: list[Source]
+    search_errors: Annotated[list[str], operator.add]
     initial_search_query_count: NotRequired[int]
     max_research_loops: NotRequired[int]
     research_loop_count: int
+    is_sufficient: NotRequired[bool]
+    knowledge_gap: NotRequired[str]
+    follow_up_queries: NotRequired[list[str]]
+    number_of_ran_queries: NotRequired[int]
+    research_decision: NotRequired[ResearchDecision]
     reasoning_model: NotRequired[str]
     document_id: NotRequired[str | None]
 
@@ -58,6 +64,7 @@ class WebResearchUpdate(TypedDict):
     search_query: list[str]
     sources_gathered: list[Source]
     web_research_result: list[str]
+    search_errors: NotRequired[list[str]]
 
 
 @dataclass(kw_only=True)

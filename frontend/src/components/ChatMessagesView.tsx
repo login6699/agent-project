@@ -10,7 +10,7 @@ import type { Components } from "react-markdown";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { apiUrl } from "@/lib/api";
-import type { UploadedDocument } from "@/App";
+import type { UploadedDocument } from "@/lib/sessions";
 import { ActivityTimeline } from "@/components/ActivityTimeline";
 import { ConfirmSearch } from "@/components/ConfirmSearch";
 import type { FollowUpRequest, ResearchTrace } from "@/lib/research-trace";
@@ -36,19 +36,25 @@ const mdComponents: Components = {
       {children}
     </p>
   ),
-  a: ({ className, children, href, title }) => (
-    <Badge className="text-xs mx-0.5">
-      <a
-        className={cn("text-blue-400 hover:text-blue-300 text-xs", className)}
-        href={href?.startsWith("/api/documents/") ? `${apiUrl}${href}` : href}
-        target="_blank"
-        rel="noopener noreferrer"
-        title={title}
-      >
-        {children}
-      </a>
-    </Badge>
-  ),
+  a: ({ className, children, href, title }) => {
+    // 模型输出时先出现占位引用；完成后后端将其替换成真实来源。
+    if (href?.startsWith("https://vertexaisearch.cloud.google.com/id/")) {
+      return <span className="text-xs text-neutral-400" title="来源链接尚未解析">{children}</span>;
+    }
+    return (
+      <Badge className="text-xs mx-0.5">
+        <a
+          className={cn("text-blue-400 hover:text-blue-300 text-xs", className)}
+          href={href?.startsWith("/api/documents/") ? `${apiUrl}${href}` : href}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={title}
+        >
+          {children}
+        </a>
+      </Badge>
+    );
+  },
   ul: ({ className, children }) => (
     <ul className={cn("list-disc pl-6 mb-3", className)}>
       {children}
@@ -206,7 +212,7 @@ const AiMessageBubble: React.FC<AiMessageBubbleProps> = ({
           )
         }
       >
-        {copiedMessageId === message.id ? "Copied" : "Copy"}
+        {copiedMessageId === message.id ? "已复制" : "复制"}
         {copiedMessageId === message.id ? <CopyCheck /> : <Copy />}
       </Button>
     </div>
@@ -223,11 +229,14 @@ interface ChatMessagesViewProps {
   historicalActivities: Record<string, ResearchTrace>;
   pendingConfirmation: FollowUpRequest | null;
   onConfirmSearch: (queries: string[]) => void;
+  confirmationDisabled: boolean;
   document: UploadedDocument | null;
   uploading: boolean;
   uploadError: string | null;
   onUpload: (file: File) => void;
   onRemoveDocument: () => void;
+  initialQuestion?: string;
+  initialEffort?: string;
 }
 
 export function ChatMessagesView({
@@ -240,11 +249,14 @@ export function ChatMessagesView({
   historicalActivities,
   pendingConfirmation,
   onConfirmSearch,
+  confirmationDisabled,
   document,
   uploading,
   uploadError,
   onUpload,
   onRemoveDocument,
+  initialQuestion,
+  initialEffort,
 }: ChatMessagesViewProps) {
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
 
@@ -304,6 +316,8 @@ export function ChatMessagesView({
                 key={JSON.stringify(pendingConfirmation)}
                 request={pendingConfirmation}
                 onConfirm={onConfirmSearch}
+                onStop={onCancel}
+                disabled={confirmationDisabled}
               />
             </div>
           )}
@@ -320,6 +334,8 @@ export function ChatMessagesView({
           uploadError={uploadError}
           onUpload={onUpload}
           onRemoveDocument={onRemoveDocument}
+          initialQuestion={initialQuestion}
+          initialEffort={initialEffort}
         />
       )}
     </div>

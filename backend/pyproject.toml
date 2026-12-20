@@ -14,6 +14,7 @@ dependencies = [
     "langgraph-sdk>=0.1.57",
     "langgraph-cli",
     "langgraph-api[inmem]",
+    "langgraph-checkpoint-sqlite>=3.2,<4",
     "fastapi",
     "langchain-openai",
     "tavily-python",
