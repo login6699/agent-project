@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from agent.rag import DocumentError, MAX_PDF_BYTES, get_document, index_document, index_pdf_document
 from agent.storage import data_directory, delete_session, load_session, save_session
+from agent.quotas import cancel_research_reservation, reserve, usage
 from agent.visitors import (
     COOKIE_NAME, claim_resource, new_visitor_token, owned_sessions,
     owner_from_token, require_resource, resource_owner, visitor_owner,
@@ -90,6 +91,12 @@ class ResearchRunRequest(BaseModel):
     document: dict[str, Any] | None = None
 
 
+@app.get("/api/usage")
+def visitor_usage(request: Request):
+    """展示当前访客的剩余研究次数及体验时间。"""
+    return usage(visitor_owner(request))
+
+
 @app.get("/api/research/{thread_id}")
 def research_state(thread_id: UUID, request: Request):
     """读取 SQLite 中的检查点、人工确认与当前运行状态。"""
@@ -111,10 +118,43 @@ def start_research(thread_id: UUID, body: ResearchRunRequest, request: Request):
     validate_document_reference(body.document, owner)
     if body.input is not None and body.input.get("document_id") is not None:
         require_resource("document", str(body.input["document_id"]), owner)
+    if body.input is not None:
+        allowed = {"messages", "initial_search_query_count", "max_research_loops", "document_id"}
+        if set(body.input) - allowed:
+            raise HTTPException(status_code=400, detail="研究输入包含不支持的字段。")
+        messages = body.input.get("messages")
+        if not isinstance(messages, list) or not messages or len(messages) > 50:
+            raise HTTPException(status_code=400, detail="请提供有效的研究问题。")
+        if any(not isinstance(item, dict) or item.get("type") not in ("human", "ai")
+               or not isinstance(item.get("content"), str)
+               or len(item["content"]) > 20000 for item in messages):
+            raise HTTPException(status_code=400, detail="研究消息格式或长度无效。")
+        if messages[-1]["type"] != "human" or not messages[-1]["content"].strip():
+            raise HTTPException(status_code=400, detail="请输入研究问题。")
+        for field, default, maximum in (
+            ("initial_search_query_count", 3, 5), ("max_research_loops", 2, 3),
+        ):
+            value = body.input.get(field, default)
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
+                raise HTTPException(status_code=400, detail=f"{field} 必须在 1 至 {maximum} 之间。")
+            body.input[field] = value
+    else:
+        queries = body.resume.get("follow_up_queries") if isinstance(body.resume, dict) else None
+        if (not isinstance(queries, list) or not 1 <= len(queries) <= 5
+                or any(not isinstance(query, str) or not query.strip() or len(query) > 1000 for query in queries)):
+            raise HTTPException(status_code=400, detail="请提供 1 至 5 条有效的补充搜索词。")
+    ip = request.client.host if request.client else "unknown"
+    reservation = reserve(owner, ip, "research" if body.input is not None else "resume")
     try:
         run_id = get_runtime().start(str(thread_id), body.model_dump(mode="json"))
     except ValueError as exc:
+        if body.input is not None:
+            cancel_research_reservation(reservation)
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception:
+        if body.input is not None:
+            cancel_research_reservation(reservation)
+        raise
     if body.input is not None and body.session_id is not None:
         session_id = str(body.session_id)
         previous = load_session(session_id) or {}
@@ -223,6 +263,7 @@ def upload_document(document: DocumentUpload, request: Request):
     """接收 Markdown 文本并创建向量索引。"""
     if not document.name.lower().endswith((".md", ".txt")):
         raise HTTPException(status_code=400, detail="请上传 Markdown 或文本文件。")
+    reserve(visitor_owner(request), request.client.host if request.client else "unknown", "upload")
     try:
         document_id, chunk_count = index_document(document.name, document.content)
     except DocumentError as exc:
@@ -237,6 +278,9 @@ async def upload_pdf(request: Request, file: UploadFile):
     name = file.filename or ""
     if not name.lower().endswith(".pdf") or len(name) > 255:
         raise HTTPException(status_code=400, detail="请选择 PDF 文件。")
+    await run_in_threadpool(
+        reserve, visitor_owner(request), request.client.host if request.client else "unknown", "upload"
+    )
     try:
         data = await file.read(MAX_PDF_BYTES + 1)
         document_id, chunk_count = await run_in_threadpool(index_pdf_document, name, data)

@@ -14,7 +14,8 @@ interface ConfirmSearchProps {
 export function ConfirmSearch({ request, onConfirm, onStop, disabled = false }: ConfirmSearchProps) {
   const [queries, setQueries] = useState(request.follow_up_queries);
   const [submitted, setSubmitted] = useState(false);
-  const valid = queries.length > 0 && queries.every((query) => query.trim().length > 0);
+  const valid = queries.length > 0 && queries.length <= 5
+    && queries.every((query) => query.trim().length > 0 && query.trim().length <= 1000);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -59,7 +60,7 @@ export function ConfirmSearch({ request, onConfirm, onStop, disabled = false }: 
           </div>
         ))}
       </div>
-      {!valid && <p role="alert" className="mt-2 text-sm text-amber-300">请至少保留一条非空搜索词。</p>}
+      {!valid && <p role="alert" className="mt-2 text-sm text-amber-300">请保留 1 至 5 条非空搜索词，每条不超过 1000 字。</p>}
       <Button type="submit" disabled={!valid || submitted || disabled} className="mt-4 bg-blue-600 text-white hover:bg-blue-500">
         {submitted ? "正在继续…" : disabled ? "正在保存…" : "继续搜索"}
       </Button>

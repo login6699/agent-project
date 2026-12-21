@@ -23,6 +23,14 @@ export interface SessionSummary {
   updated_at: number;
 }
 
+export interface VisitorUsage {
+  research_limit: number;
+  researches_used: number;
+  minutes: number;
+  expires_at: number | null;
+  server_time: number;
+}
+
 export interface ResearchDraft {
   sessionId: string;
   question: string;
@@ -60,6 +68,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
 export const sessionApi = {
   list: () => request<SessionSummary[]>("/api/sessions"),
+  usage: () => request<VisitorUsage>("/api/usage"),
   get: (id: string) => request<SessionSnapshot>(`/api/sessions/${id}`),
   remove: async (id: string) => {
     const response = await fetch(`${apiUrl}/api/sessions/${id}`, { method: "DELETE" });

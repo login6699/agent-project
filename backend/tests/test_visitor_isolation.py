@@ -99,6 +99,42 @@ class VisitorIsolationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.runtime.start.assert_not_called()
 
+    def test_api_limits_new_research_but_allows_resume_after_expiry(self):
+        self.runtime.start.return_value = str(uuid4())
+        first_thread = None
+        with patch("agent.quotas.time.time", return_value=1700006400):
+            for index in range(3):
+                thread = str(uuid4())
+                if index == 0:
+                    first_thread = thread
+                response = self.alice.post(f"/api/research/{thread}/runs", json={
+                    "input": {"messages": [{"type": "human", "content": "研究问题"}]},
+                    "session_id": thread,
+                })
+                self.assertEqual(response.status_code, 202)
+            rejected = self.alice.post(f"/api/research/{uuid4()}/runs", json={
+                "input": {"messages": [{"type": "human", "content": "第四次"}]},
+            })
+            self.assertEqual(rejected.status_code, 429)
+            self.assertEqual(self.alice.get("/api/usage").json()["researches_used"], 3)
+            self.assertEqual(len(self.alice.get("/api/sessions").json()), 3)
+        with patch("agent.quotas.time.time", return_value=1700007301):
+            response = self.alice.post(f"/api/research/{first_thread}/runs", json={
+                "resume": {"follow_up_queries": ["后续查询"]},
+            })
+            self.assertEqual(response.status_code, 202)
+            self.assertEqual(self.alice.get("/api/sessions").status_code, 200)
+
+    def test_api_rejects_unbounded_research_settings(self):
+        thread = str(uuid4())
+        for invalid in ({"max_research_loops": 999}, {"reasoning_model": "another-model"},
+                        {"initial_search_query_count": 100}):
+            response = self.alice.post(f"/api/research/{thread}/runs", json={
+                "input": {"messages": [{"type": "human", "content": "问题"}], **invalid},
+            })
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.alice.get("/api/usage").json()["researches_used"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

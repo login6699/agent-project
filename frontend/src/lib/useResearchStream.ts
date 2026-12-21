@@ -17,6 +17,7 @@ type Options = {
   onUpdateEvent: (event: ResearchUpdate) => void;
   onError: (error: unknown) => void;
   onRunning?: () => void;
+  onUsageChanged?: () => void;
   onRestoreUpdates: (updates: ResearchUpdate[]) => void;
 };
 
@@ -192,9 +193,11 @@ export function useResearchStream(options: Options) {
           `${apiUrl}/api/research/${optionsRef.current.threadId}/runs`,
           { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal },
         );
+        if (input) optionsRef.current.onUsageChanged?.();
         await follow(result.run_id, signal);
       } catch (error) {
         if (!signal.aborted) {
+          optionsRef.current.onUsageChanged?.();
           setLoading(false);
           optionsRef.current.onError(error);
         }

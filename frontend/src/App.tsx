@@ -5,10 +5,9 @@ import { confirmResearchQueries, emptyResearchTrace, isFollowUpRequest, updateRe
 import type { ResearchTrace, ResearchUpdate } from "@/lib/research-trace";
 import { WelcomeScreen } from "@/components/WelcomeScreen";
 import { ChatMessagesView } from "@/components/ChatMessagesView";
-import { Button } from "@/components/ui/button";
 import { apiUrl } from "@/lib/api";
 import { clearDraft, emptySession, readDraft, saveDraft, sessionApi } from "@/lib/sessions";
-import type { ResearchDraft, SessionSnapshot, SessionSummary, UploadedDocument } from "@/lib/sessions";
+import type { ResearchDraft, SessionSnapshot, SessionSummary, UploadedDocument, VisitorUsage } from "@/lib/sessions";
 
 interface ResearchSessionProps {
   initialSession: SessionSnapshot;
@@ -17,9 +16,10 @@ interface ResearchSessionProps {
   recoveryDraft: ResearchDraft | null;
   onRecover: (snapshot: SessionSnapshot, draft: ResearchDraft) => void;
   onDraftConsumed: () => void;
+  onUsageChanged: () => void;
 }
 
-function ResearchSession({ initialSession, onSaved, onBusyChange, recoveryDraft, onRecover, onDraftConsumed }: ResearchSessionProps) {
+function ResearchSession({ initialSession, onSaved, onBusyChange, recoveryDraft, onRecover, onDraftConsumed, onUsageChanged }: ResearchSessionProps) {
   const [researchTrace, setResearchTrace] = useState(initialSession.pending?.trace ?? emptyResearchTrace);
   const [threadId] = useState(initialSession.pending?.thread_id ?? initialSession.id);
   const savedPause = useRef<string | null>(null);
@@ -49,6 +49,7 @@ function ResearchSession({ initialSession, onSaved, onBusyChange, recoveryDraft,
       setError(error instanceof Error ? error.message : "研究失败，请重试。");
     },
     onRunning: onDraftConsumed,
+    onUsageChanged,
     onRestoreUpdates: (updates) => {
       if (updates.length) setResearchTrace(updates.reduce(updateResearchTrace, emptyResearchTrace));
     },
@@ -129,7 +130,7 @@ function ResearchSession({ initialSession, onSaved, onBusyChange, recoveryDraft,
       // convert effort to, initial_search_query_count and max_research_loops
       // low means max 1 loop and 1 query
       // medium means max 3 loops and 3 queries
-      // high means max 10 loops and 5 queries
+      // high means max 3 loops and 5 queries
       let initial_search_query_count = 0;
       let max_research_loops = 0;
       switch (effort) {
@@ -143,7 +144,7 @@ function ResearchSession({ initialSession, onSaved, onBusyChange, recoveryDraft,
           break;
         case "high":
           initial_search_query_count = 5;
-          max_research_loops = 10;
+          max_research_loops = 3;
           break;
       }
 
@@ -268,24 +269,20 @@ function ResearchSession({ initialSession, onSaved, onBusyChange, recoveryDraft,
           <button type="button" className="underline" onClick={() => unsavedSnapshot && void saveSnapshot(unsavedSnapshot)}>重试保存</button>
         </div>
       )}
+      {error && (
+        <div role="alert" className="bg-amber-900 px-4 py-2 text-sm text-amber-100">
+          <span>{error.includes("404") && error.includes("Thread")
+            ? "后端找不到这次研究的运行状态，可能在研究过程中重启了。"
+            : error}</span>
+          {" "}
+          {(lastDraft || messages.some((message) => message.type === "human")) && (
+            <button type="button" className="ml-2 underline" onClick={handleRecover}>返回并重新填写问题</button>
+          )}
+          <button type="button" className="ml-3 underline" onClick={() => setError(null)}>关闭提示</button>
+        </div>
+      )}
       <main className="h-full w-full max-w-4xl mx-auto">
-          {error ? (
-            <div className="flex flex-col items-center justify-center h-full">
-              <div className="flex flex-col items-center justify-center gap-4">
-                <h1 className="text-2xl text-red-400 font-bold">研究遇到问题</h1>
-                <p className="max-w-xl px-4 text-center text-red-300">
-                  {error.includes("404") && error.includes("Thread")
-                    ? "后端找不到这次研究的运行状态，可能在研究过程中重启了。"
-                    : error}
-                </p>
-                <p className="max-w-xl px-4 text-center text-sm text-neutral-300">已经保存的历史记录不会因此删除；本次未完成的搜索需要重新进行。</p>
-                {(lastDraft || messages.some((message) => message.type === "human")) && (
-                  <Button onClick={handleRecover}>返回并重新填写问题</Button>
-                )}
-                <Button variant="outline" onClick={() => window.location.reload()}>刷新页面</Button>
-              </div>
-            </div>
-          ) : recovering ? (
+          {recovering ? (
             <p className="p-4 text-sm text-neutral-300">正在恢复暂停的研究…</p>
           ) : messages.length === 0 ? (
             <WelcomeScreen
@@ -354,12 +351,25 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [recoveryDraft, setRecoveryDraft] = useState<ResearchDraft | null>(null);
   const [sessionVersion, setSessionVersion] = useState(0);
+  const [visitorUsage, setVisitorUsage] = useState<(VisitorUsage & { receivedAt: number }) | null>(null);
+  const [clock, setClock] = useState(() => Date.now());
+  const refreshUsage = useCallback(() => {
+    void sessionApi.usage()
+      .then((result) => { const now = Date.now(); setClock(now); setVisitorUsage({ ...result, receivedAt: now }); })
+      .catch(() => setVisitorUsage(null));
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let active = true;
     async function restore() {
       try {
         const items = await sessionApi.list();
+        refreshUsage();
         const lastId = window.localStorage.getItem(ACTIVE_SESSION_KEY);
         const saved = lastId && items.some((item) => item.id === lastId)
           ? await sessionApi.get(lastId)
@@ -385,7 +395,7 @@ export default function App() {
     }
     void restore();
     return () => { active = false; };
-  }, []);
+  }, [refreshUsage]);
 
   const handleSaved = useCallback((snapshot: SessionSnapshot) => {
     setSession(snapshot);
@@ -462,10 +472,18 @@ export default function App() {
         <button type="button" onClick={handleNew} disabled={loading || busy} className="rounded-md border border-neutral-600 px-3 py-2 text-sm hover:bg-neutral-700 disabled:opacity-50">新建研究</button>
         <button type="button" onClick={() => void handleDelete()} disabled={loading || busy || !sessions.some((item) => item.id === session.id)} className="rounded-md border border-neutral-600 px-3 py-2 text-sm text-red-300 hover:bg-neutral-700 disabled:opacity-50">删除记录</button>
       </header>
+      {visitorUsage && (
+        <p className="px-4 py-1 text-xs text-neutral-400">
+          {visitorUsage.expires_at
+            ? `体验剩余约 ${Math.max(0, Math.ceil((visitorUsage.expires_at * 1000 - visitorUsage.server_time * 1000 - (clock - visitorUsage.receivedAt)) / 60000))} 分钟`
+            : `首次研究后可体验 ${visitorUsage.minutes} 分钟`}
+          {" · "}剩余 {Math.max(0, visitorUsage.research_limit - visitorUsage.researches_used)} 次研究
+        </p>
+      )}
       {loadError && <p role="alert" className="bg-amber-900 px-4 py-2 text-sm text-amber-100">{loadError}</p>}
       <div className="min-h-0 flex-1">
         {loading ? <p className="p-4 text-sm text-neutral-400">正在读取会话…</p> : (
-          <ResearchSession key={`${session.id}-${sessionVersion}`} initialSession={session} onSaved={handleSaved} onBusyChange={setBusy} recoveryDraft={recoveryDraft} onRecover={handleRecover} onDraftConsumed={() => { setRecoveryDraft(null); setLoadError(null); }} />
+          <ResearchSession key={`${session.id}-${sessionVersion}`} initialSession={session} onSaved={handleSaved} onBusyChange={setBusy} recoveryDraft={recoveryDraft} onRecover={handleRecover} onDraftConsumed={() => { setRecoveryDraft(null); setLoadError(null); }} onUsageChanged={refreshUsage} />
         )}
       </div>
     </div>
